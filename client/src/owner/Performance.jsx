@@ -66,18 +66,18 @@ export default function Performance() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-3">
-        <Card className="relative overflow-hidden border-ink bg-ink text-white">
-          <div className="pointer-events-none absolute -end-10 -top-10 size-40 rounded-full bg-[radial-gradient(closest-side,rgb(232_163_61/0.35),transparent)]" />
+        <Card className="grain relative overflow-hidden border-ink bg-ink text-white">
+          <div className="pointer-events-none absolute -end-16 -top-20 size-64 rounded-full bg-[radial-gradient(closest-side,rgb(226_89_25/0.6),rgb(110_54_25/0.25)_55%,transparent_75%)] blur-xl" />
           <CardContent className="relative py-5">
             <div className="flex items-center gap-2 text-sm text-white/70"><Trophy className="size-4 text-wax" />{t('Top performer')}</div>
-            {data ? <div className="mt-2 text-3xl font-bold">{top ? top.name : '—'}</div> : <Skeleton className="mt-2 h-9 w-32 bg-white/10" />}
+            {data ? <div className="display mt-2 text-3xl font-bold">{top ? top.name : '—'}</div> : <Skeleton className="mt-2 h-9 w-32 bg-white/10" />}
             {top && <div className="num mt-1 text-sm text-white/60">{sar(top.revenue)} · {top.cars} {t('Cars')}</div>}
           </CardContent>
         </Card>
         <Card>
           <CardContent className="py-5">
             <div className="text-sm text-muted-foreground">{t('Total commission')}</div>
-            {data ? <div className="num mt-2 text-3xl font-bold">{sar(totalCommission)}</div> : <Skeleton className="mt-2 h-9 w-36" />}
+            {data ? <div className="num display mt-2 text-3xl font-bold">{sar(totalCommission)}</div> : <Skeleton className="mt-2 h-9 w-36" />}
             <div className="mt-1 text-sm text-muted-foreground">
               {data?.commission_split === 'full' ? t('Each worker gets the full commission') : t('Split between workers on the car')}
             </div>
@@ -86,7 +86,7 @@ export default function Performance() {
         <Card>
           <CardContent className="py-5">
             <div className="text-sm text-muted-foreground">{t('Cars washed')}</div>
-            {data ? <div className="num mt-2 text-3xl font-bold">{distinctCars}</div> : <Skeleton className="mt-2 h-9 w-16" />}
+            {data ? <div className="num display mt-2 text-3xl font-bold">{distinctCars}</div> : <Skeleton className="mt-2 h-9 w-16" />}
             <div className="mt-1 text-sm text-muted-foreground">{t('{n} workers active', { n: working.length })}</div>
           </CardContent>
         </Card>
@@ -113,14 +113,14 @@ export default function Performance() {
                 <TableRow key={w.id}>
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      <span className={`grid size-8 place-items-center rounded-full text-xs font-semibold ${i === 0 && w.cars ? 'bg-wax-soft text-[#8a540a] ring-1 ring-wax/50' : 'bg-muted text-muted-foreground'}`}>{w.name.slice(0, 2).toUpperCase()}</span>
+                      <span className={`grid size-8 place-items-center rounded-full text-xs font-semibold ${i === 0 && w.cars ? 'bg-wax-soft text-[#9a3d15] ring-1 ring-wax/50' : 'bg-muted text-muted-foreground'}`}>{w.name.slice(0, 2).toUpperCase()}</span>
                       <span className="font-medium">{w.name}</span>
                       {!w.active && <Badge variant="secondary">{t('Disabled')}</Badge>}
                     </div>
                   </TableCell>
                   <TableCell className="num text-end">{w.cars}</TableCell>
                   <TableCell className="num text-end">{sar(w.revenue)}</TableCell>
-                  <TableCell className="num text-end font-semibold text-primary">{sar(w.commission)}</TableCell>
+                  <TableCell className="num text-end font-semibold text-brand-ink">{sar(w.commission)}</TableCell>
                   <TableCell className="num text-end">{w.car_share ? sar(w.revenue / w.car_share) : '—'}</TableCell>
                   <TableCell className="num text-end">{w.days}</TableCell>
                   <TableCell className="num text-end">{w.cars_per_day.toFixed(1)}</TableCell>
@@ -134,7 +134,7 @@ export default function Performance() {
                   <TableCell>{t('Total')}</TableCell>
                   <TableCell className="num text-end">{distinctCars}</TableCell>
                   <TableCell className="num text-end">{sar(working.reduce((s, w) => s + w.revenue, 0))}</TableCell>
-                  <TableCell className="num text-end text-primary">{sar(totalCommission)}</TableCell>
+                  <TableCell className="num text-end text-brand-ink">{sar(totalCommission)}</TableCell>
                   <TableCell colSpan={4} />
                 </TableRow>
               </TableFooter>

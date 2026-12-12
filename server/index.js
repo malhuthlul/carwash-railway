@@ -9,6 +9,12 @@ import bcrypt from 'bcryptjs';
 import { q, tx, migrate, getSettings } from './db.js';
 import { signIn, requireStaff, requireOwner } from './auth.js';
 import { sendWhatsApp, verifyTwilio, normalizePhone, whatsappEnabled } from './whatsapp.js';
+import { stampCardSvg, offerCardSvg, renderPng, decodeImagePath, publicBase } from './card.js';
+import { monthCost, campaignEstimate } from './costs.js';
+import { insights, customerStats, customerProfile, segmentIds, SEGMENTS } from './analytics.js';
+import {
+  CHECKIN_TEXT, detectLang, intentOf, checkinMessage, balanceMessage, helpMessage, stopMessage, offerMessage, offerImageParams,
+} from './messages.js';
 import { findOrCreateCustomer, addStamp, notifyAfterSale, openRewards } from './loyalty.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -80,6 +86,15 @@ app.get('/api/rewards/:code', requireStaff, wrap(async (req, res) => {
   res.json(rows[0]);
 }));
 
+app.get('/api/offers/:code', requireStaff, wrap(async (req, res) => {
+  const { rows } = await q(
+    `SELECT id, name, code, discount_type, discount_value, valid_until, headline_ar, headline_en FROM campaigns
+     WHERE code = $1 AND status <> 'draft' AND (valid_until IS NULL OR valid_until >= (now() AT TIME ZONE '${process.env.TZ_NAME || 'Asia/Riyadh'}')::date)`,
+    [String(req.params.code).trim().toUpperCase()]);
+  if (!rows[0]) throw httpError(404, 'Offer code not found or expired');
+  res.json(rows[0]);
+}));
+
 app.get('/api/checkins', requireStaff, wrap(async (req, res) => {
   const { rows } = await q(
     `SELECT k.id, k.created_at, c.id AS customer_id, c.phone, c.name, c.stamps
@@ -95,7 +110,8 @@ app.post('/api/checkins/:id/dismiss', requireStaff, wrap(async (req, res) => {
 }));
 
 app.post('/api/sales', requireStaff, wrap(async (req, res) => {
-  const { items = [], phone: rawPhone, name, plate, payment_method, reward_code, idempotency_key, checkin_id, consent, workers = [] } = req.body;
+  const { items = [], phone: rawPhone, name, plate, payment_method, reward_code, offer_code, idempotency_key, checkin_id, consent, workers = [] } = req.body;
+  if (reward_code && offer_code) throw httpError(400, 'Use either a reward or an offer, not both');
   if (!items.length) throw httpError(400, 'Add at least one service');
   if (!['cash', 'card'].includes(payment_method)) throw httpError(400, 'Choose cash or card');
 
@@ -149,15 +165,31 @@ app.post('/api/sales', requireStaff, wrap(async (req, res) => {
       customer = (await c.query('UPDATE customers SET opted_in = true WHERE id = $1 RETURNING *', [customer.id])).rows[0];
     }
 
-    const discount = reward ? round2(Math.min(settings.reward_value, subtotal)) : 0;
+    let campaign = null;
+    if (offer_code) {
+      const r = await c.query(
+        `SELECT * FROM campaigns WHERE code = $1 AND status <> 'draft'
+         AND (valid_until IS NULL OR valid_until >= (now() AT TIME ZONE '${process.env.TZ_NAME || 'Asia/Riyadh'}')::date)`,
+        [String(offer_code).trim().toUpperCase()]);
+      campaign = r.rows[0];
+      if (!campaign) throw httpError(400, 'Offer code not found or expired');
+      if (customer) {
+        const used = await c.query('SELECT 1 FROM sales WHERE campaign_id = $1 AND customer_id = $2 AND voided_at IS NULL', [campaign.id, customer.id]);
+        if (used.rows[0]) throw httpError(400, 'This customer already used this offer');
+      }
+    }
+
+    const discount = reward ? round2(Math.min(settings.reward_value, subtotal))
+      : campaign ? round2(Math.min(subtotal, campaign.discount_type === 'percent' ? subtotal * campaign.discount_value / 100 : campaign.discount_value))
+      : 0;
     const total = round2(subtotal - discount);
     const earnsStamp = Boolean(customer) && total > 0 && lines.some((l) => l.service.earns_stamp);
 
     const { rows: saleRows } = await c.query(
-      `INSERT INTO sales (customer_id, staff_id, subtotal, discount, total, payment_method, plate, reward_id, idempotency_key, stamp_earned)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      `INSERT INTO sales (customer_id, staff_id, subtotal, discount, total, payment_method, plate, reward_id, idempotency_key, stamp_earned, campaign_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [customer?.id || null, req.staff.id, subtotal, discount, total, total === 0 ? 'free' : payment_method,
-       plate || null, reward?.id || null, idempotency_key || null, earnsStamp]);
+       plate || null, reward?.id || null, idempotency_key || null, earnsStamp, campaign?.id || null]);
     const sale = saleRows[0];
 
     for (const l of lines) {
@@ -342,14 +374,25 @@ app.post('/api/owner/sales/:id/void', requireOwner, wrap(async (req, res) => {
 }));
 
 app.get('/api/owner/customers', requireOwner, wrap(async (req, res) => {
-  const search = `%${(req.query.search || '').trim()}%`;
-  const { rows } = await q(
-    `SELECT c.*, count(s.id)::int AS visits, coalesce(sum(s.total),0) AS spent, max(s.created_at) AS last_visit,
-            (SELECT count(*)::int FROM rewards r WHERE r.customer_id = c.id AND r.status = 'open') AS open_rewards
-     FROM customers c LEFT JOIN sales s ON s.customer_id = c.id AND s.voided_at IS NULL
-     WHERE c.phone ILIKE $1 OR coalesce(c.name,'') ILIKE $1
-     GROUP BY c.id ORDER BY last_visit DESC NULLS LAST LIMIT 500`, [search]);
-  res.json(rows);
+  const search = String(req.query.search || '').trim().toLowerCase();
+  const seg = req.query.segment;
+  let rows = await customerStats();
+  if (search) rows = rows.filter((c) => c.phone.includes(search) || (c.name || '').toLowerCase().includes(search) || (c.plates || '').toLowerCase().includes(search));
+  if (seg && seg !== 'all') rows = rows.filter((c) => c.segment === seg);
+  rows.sort((x, y) => (y.last_visit ? new Date(y.last_visit) : 0) - (x.last_visit ? new Date(x.last_visit) : 0));
+  const { rows: open } = await q(`SELECT customer_id, count(*)::int AS n FROM rewards WHERE status = 'open' GROUP BY customer_id`);
+  const openMap = new Map(open.map((r) => [r.customer_id, r.n]));
+  res.json(rows.slice(0, 1000).map((c) => ({ ...c, open_rewards: openMap.get(c.id) || 0 })));
+}));
+
+app.get('/api/owner/customers/:id/profile', requireOwner, wrap(async (req, res) => {
+  const p = await customerProfile(req.params.id);
+  if (!p) throw httpError(404, 'Customer not found');
+  res.json(p);
+}));
+
+app.get('/api/owner/insights', requireOwner, wrap(async (req, res) => {
+  res.json(await insights());
 }));
 
 app.put('/api/owner/customers/:id', requireOwner, wrap(async (req, res) => {
@@ -418,11 +461,12 @@ app.get('/api/owner/settings', requireOwner, wrap(async (req, res) => {
     ...(await getSettings()),
     whatsapp_enabled: whatsappEnabled(),
     whatsapp_number: from || null,
-    checkin_text: process.env.CHECKIN_TEXT || 'Check in',
+    checkin_text: CHECKIN_TEXT,
+    public_url: publicBase(),
   });
 }));
 app.put('/api/owner/settings', requireOwner, wrap(async (req, res) => {
-  const allowed = ['business_name', 'stamps_required', 'reward_name', 'reward_value', 'vat_rate', 'prices_include_vat', 'commission_split'];
+  const allowed = ['business_name', 'stamps_required', 'reward_name', 'reward_value', 'vat_rate', 'prices_include_vat', 'commission_split', 'business_name_ar', 'reward_name_ar', 'campaign_cooldown_days', 'wa_rate_marketing', 'wa_rate_utility', 'wa_rate_service', 'wa_service_free', 'wa_twilio_fee', 'usd_to_sar'];
   for (const k of allowed) {
     if (req.body[k] !== undefined) {
       await q('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
@@ -434,48 +478,227 @@ app.put('/api/owner/settings', requireOwner, wrap(async (req, res) => {
 
 /* ----------------------------------------------------- WhatsApp webhook */
 
-const BALANCE_WORDS = ['balance', 'points', 'stamps', 'رصيد', 'نقاط', 'أختام', 'اختام'];
-const STOP_WORDS = ['stop', 'unsubscribe', 'إلغاء', 'الغاء', 'توقف'];
-
 app.post('/webhooks/whatsapp', wrap(async (req, res) => {
   if (!verifyTwilio(req)) return res.status(403).send('Bad signature');
   const phone = normalizePhone(req.body.From);
   const text = String(req.body.Body || '').trim();
-  const lower = text.toLowerCase();
+  const lang = detectLang(text);
   const settings = await getSettings();
 
+  // Any message opens the 24h window and (re)joins the customer; their language follows what they wrote.
   const { rows } = await q(
-    `INSERT INTO customers (phone, name, opted_in, last_inbound_at) VALUES ($1, $2, true, now())
+    `INSERT INTO customers (phone, name, opted_in, last_inbound_at, lang) VALUES ($1, $2, true, now(), COALESCE($3, 'ar'))
      ON CONFLICT (phone) DO UPDATE SET opted_in = true, last_inbound_at = now(),
-       name = COALESCE(customers.name, EXCLUDED.name)
-     RETURNING *`, [phone, req.body.ProfileName || null]);
-  const customer = rows[0];
-  await q('INSERT INTO messages (customer_id, direction, phone, body, status) VALUES ($1,$2,$3,$4,$5)',
-    [customer.id, 'in', phone, text, 'received']);
+       name = COALESCE(customers.name, EXCLUDED.name), lang = COALESCE($3, customers.lang)
+     RETURNING *`, [phone, req.body.ProfileName || null, lang]);
+  let customer = rows[0];
+  await q('INSERT INTO messages (customer_id, direction, phone, body, status, category) VALUES ($1,$2,$3,$4,$5,$6)',
+    [customer.id, 'in', phone, text, 'received', 'inbound']);
 
-  const need = settings.stamps_required;
-  let reply;
-  if (STOP_WORDS.some((w) => lower === w)) {
-    await q('UPDATE customers SET opted_in = false WHERE id = $1', [customer.id]);
-    reply = `You won't get any more messages from ${settings.business_name}. Send any message to join again.\nتم إيقاف الرسائل.`;
-  } else if (BALANCE_WORDS.some((w) => lower.includes(w))) {
-    const rewards = await openRewards(customer.id);
-    reply = `Stamps: ${customer.stamps}/${need} 🚗` +
-      (rewards.length ? `\nReady to use: ${rewards.map((r) => '*' + r.code + '*').join(', ')} (${settings.reward_name})` : `\n${need - customer.stamps} more to your ${settings.reward_name}.`) +
-      `\n\nالأختام: ${customer.stamps}/${need}`;
-  } else {
-    // Anything else counts as a check-in. Ignore repeats within 2 hours.
+  const intent = intentOf(text);
+  let msg;
+  if (intent === 'stop') {
+    customer = (await q('UPDATE customers SET opted_in = false WHERE id = $1 RETURNING *', [customer.id])).rows[0];
+    msg = stopMessage({ customer, settings });
+  } else if (intent === 'checkin') {
     const open = await q(
       `SELECT 1 FROM checkins WHERE customer_id = $1 AND status = 'waiting' AND created_at > now() - interval '2 hours'`, [customer.id]);
     if (!open.rows[0]) await q('INSERT INTO checkins (customer_id) VALUES ($1)', [customer.id]);
-    const rewards = await openRewards(customer.id);
-    reply = `Welcome to ${settings.business_name}! ✅ You're checked in.\nStamps: ${customer.stamps}/${need}` +
-      (rewards.length ? `\nYou have a reward ready: *${rewards[0].code}*` : '') +
-      `\nReply "balance" anytime.\n\nأهلاً بك! تم تسجيل وصولك. الأختام: ${customer.stamps}/${need}`;
+    msg = checkinMessage({ customer, settings, rewards: await openRewards(customer.id) });
+  } else if (intent === 'balance') {
+    msg = balanceMessage({ customer, settings, rewards: await openRewards(customer.id) });
+  } else {
+    msg = helpMessage({ customer }); // e.g. "thanks": no check-in, the owner sees it in the WhatsApp log
   }
 
-  await sendWhatsApp({ phone, customerId: customer.id, body: reply });
+  await sendWhatsApp({ customer, msg });
   res.type('text/xml').send('<Response></Response>');
+}));
+
+/* ---------------------------------------------------- WhatsApp images */
+
+// Public (WhatsApp fetches these), but each URL is signed, so it can't be altered.
+const imgCache = new Map();
+app.get('/wa/img/:kind/:file', wrap(async (req, res) => {
+  const { kind, file } = req.params;
+  const p = decodeImagePath(kind, file);
+  if (!p || !['stamp', 'offer'].includes(kind)) return res.status(404).end();
+  let png = imgCache.get(kind + file);
+  if (!png) {
+    const svg = kind === 'stamp'
+      ? stampCardSvg({ lang: p.lang, stamps: p.s, need: p.n, rewardName: p.r, name: p.nm, code: p.c, kind: p.k || 'stamp' })
+      : offerCardSvg({ lang: p.lang, headline: p.h, details: p.d, code: p.c, until: p.u });
+    png = renderPng(svg);
+    if (imgCache.size > 300) imgCache.delete(imgCache.keys().next().value);
+    imgCache.set(kind + file, png);
+  }
+  res.set('Cache-Control', 'public, max-age=31536000, immutable').type('png').send(png);
+}));
+
+/* ---------------------------------------------------------- campaigns */
+
+const AUDIENCE_SQL = `
+  SELECT c.* FROM customers c
+  WHERE c.opted_in
+    AND ($4::int = 0 OR NOT EXISTS (
+      SELECT 1 FROM campaign_recipients r WHERE r.customer_id = c.id AND r.status = 'sent'
+        AND r.sent_at > now() - make_interval(days => $4::int)))
+    AND CASE $1
+      WHEN 'lapsed' THEN coalesce((SELECT max(s.created_at) FROM sales s WHERE s.customer_id = c.id AND s.voided_at IS NULL), c.created_at)
+                         < now() - make_interval(days => $2::int)
+      WHEN 'near_reward' THEN c.stamps >= $3::int - 2
+      ELSE true END`;
+
+async function audience(type, days, settings) {
+  if (SEGMENTS.includes(type)) {
+    // A customer group from Customer insights (vip, at_risk, lost, ...)
+    const ids = await segmentIds(type);
+    const { rows } = await q(`SELECT c.* FROM customers c WHERE c.id = ANY($1) AND c.opted_in
+      AND ($2::int = 0 OR NOT EXISTS (SELECT 1 FROM campaign_recipients r WHERE r.customer_id = c.id AND r.status = 'sent'
+        AND r.sent_at > now() - make_interval(days => $2::int)))`, [ids, settings.campaign_cooldown_days]);
+    return rows;
+  }
+  const { rows } = await q(AUDIENCE_SQL, [type, days || 30, settings.stamps_required, settings.campaign_cooldown_days]);
+  return rows;
+}
+
+const validCode = (c) => /^[A-Z0-9]{3,16}$/.test(c);
+
+// Every automatic message, as a customer would receive it, for the owner to review.
+app.get('/api/owner/whatsapp/preview', requireOwner, wrap(async (req, res) => {
+  const lang = req.query.lang === 'en' ? 'en' : 'ar';
+  const settings = await getSettings();
+  const need = settings.stamps_required;
+  const customer = { id: 0, phone: '+966500000000', name: lang === 'ar' ? 'فهد' : 'Fahad', lang, stamps: Math.min(3, need - 1) };
+  const reward = { code: '482915' };
+  const after = { ...customer, stamps: customer.stamps + 1 };
+  const list = [
+    { kind: 'checkin', title: 'Customer scans the QR code', incoming: CHECKIN_TEXT[lang], ...checkinMessage({ customer, settings, rewards: [] }) },
+    { kind: 'stamp', title: 'After paying', ...(await import('./messages.js')).stampMessage({ customer: after, settings }) },
+    { kind: 'reward', title: 'Card complete', ...(await import('./messages.js')).rewardMessage({ customer, settings, reward }) },
+    { kind: 'balance', title: 'Customer asks for their balance', incoming: lang === 'ar' ? 'رصيد' : 'balance', ...balanceMessage({ customer, settings, rewards: [] }) },
+    { kind: 'help', title: 'Any other message', incoming: lang === 'ar' ? 'شكراً' : 'thanks', ...helpMessage({ customer }) },
+    { kind: 'stop', title: 'Customer opts out', incoming: lang === 'ar' ? 'إلغاء' : 'STOP', ...stopMessage({ customer, settings }) },
+  ];
+  res.json(list.map(({ kind, title, incoming, body, image }) => ({ kind, title, incoming, body, image: image?.path || null })));
+}));
+
+app.get('/api/owner/whatsapp/costs', requireOwner, wrap(async (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : new Date().toLocaleDateString('en-CA', { timeZone: TZ }).slice(0, 7);
+  const settings = await getSettings();
+  res.json(await monthCost(month, settings.wa_rates, TZ));
+}));
+
+app.get('/api/owner/campaigns', requireOwner, wrap(async (req, res) => {
+  const { rows } = await q(`
+    SELECT k.*,
+      (SELECT count(*)::int FROM campaign_recipients r WHERE r.campaign_id = k.id) AS recipients,
+      (SELECT count(*)::int FROM campaign_recipients r WHERE r.campaign_id = k.id AND r.status = 'sent') AS sent,
+      (SELECT count(*)::int FROM campaign_recipients r WHERE r.campaign_id = k.id AND r.status = 'failed') AS failed,
+      (SELECT count(*)::int FROM sales s WHERE s.campaign_id = k.id AND s.voided_at IS NULL) AS redeemed,
+      (SELECT coalesce(sum(s.total), 0) FROM sales s WHERE s.campaign_id = k.id AND s.voided_at IS NULL) AS revenue,
+      (SELECT count(*) FILTER (WHERE m.category = 'marketing')::int FROM messages m WHERE m.campaign_id = k.id AND m.status <> 'failed') AS n_marketing,
+      (SELECT count(*) FILTER (WHERE m.category <> 'marketing')::int FROM messages m WHERE m.campaign_id = k.id AND m.status <> 'failed') AS n_service
+    FROM campaigns k ORDER BY k.created_at DESC`);
+  const { wa_rates: r } = await getSettings();
+  res.json(rows.map((k) => {
+    const usd = k.n_marketing * (r.marketing + r.twilio) + k.n_service * (r.service + r.twilio);
+    return { ...k, cost_usd: usd, cost_sar: usd * r.usd_to_sar };
+  }));
+}));
+
+app.get('/api/owner/campaigns/audience', requireOwner, wrap(async (req, res) => {
+  const settings = await getSettings();
+  const rows = await audience(req.query.type || 'all', parseInt(req.query.days, 10) || 30, settings);
+  const { rows: t } = await q(`SELECT coalesce(avg(total), 0) AS avg_ticket FROM sales
+    WHERE voided_at IS NULL AND total > 0 AND created_at > now() - interval '60 days'`);
+  res.json({
+    count: rows.length,
+    cooldown_days: settings.campaign_cooldown_days,
+    estimate: campaignEstimate(rows, settings.wa_rates),
+    avg_ticket: t[0].avg_ticket,
+  });
+}));
+
+// Live preview of the offer image while the owner types (owner only, not signed).
+app.get('/api/owner/campaigns/preview.png', requireOwner, wrap(async (req, res) => {
+  const lang = req.query.lang === 'en' ? 'en' : 'ar';
+  const p = offerImageParams({
+    headline_ar: req.query.headline_ar, headline_en: req.query.headline_en, details_ar: req.query.details_ar,
+    details_en: req.query.details_en, code: String(req.query.code || '').toUpperCase(), valid_until: req.query.valid_until || null,
+  }, lang);
+  res.type('png').send(renderPng(offerCardSvg({ lang, headline: p.h, details: p.d, code: p.c, until: p.u })));
+}));
+
+function campaignBody(b) {
+  const code = String(b.code || '').trim().toUpperCase();
+  if (!b.name) throw httpError(400, 'Give the campaign a name');
+  if (!b.headline_ar && !b.headline_en) throw httpError(400, 'Write the offer headline');
+  if (!validCode(code)) throw httpError(400, 'Code must be 3–16 letters or numbers');
+  if (!['percent', 'amount'].includes(b.discount_type)) throw httpError(400, 'Choose percent or amount');
+  const v = Number(b.discount_value);
+  if (!(v > 0) || (b.discount_type === 'percent' && v > 100)) throw httpError(400, 'Check the discount value');
+  return [b.name, b.headline_ar || null, b.headline_en || null, b.details_ar || null, b.details_en || null, code, b.discount_type, v,
+    b.valid_until || null, ['all', 'lapsed', 'near_reward', ...SEGMENTS].includes(b.audience) ? b.audience : 'all', parseInt(b.audience_days, 10) || 30];
+}
+
+app.post('/api/owner/campaigns', requireOwner, wrap(async (req, res) => {
+  try {
+    const { rows } = await q(`INSERT INTO campaigns (name, headline_ar, headline_en, details_ar, details_en, code, discount_type, discount_value, valid_until, audience, audience_days)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`, campaignBody(req.body));
+    res.json(rows[0]);
+  } catch (e) {
+    if (e.code === '23505') throw httpError(400, 'That code is already used by another campaign');
+    throw e;
+  }
+}));
+
+app.put('/api/owner/campaigns/:id', requireOwner, wrap(async (req, res) => {
+  const cur = (await q('SELECT status FROM campaigns WHERE id = $1', [req.params.id])).rows[0];
+  if (!cur) throw httpError(404, 'Campaign not found');
+  const v = campaignBody(req.body);
+  if (cur.status !== 'draft') {
+    // After sending, only the end date can change (e.g. extend the offer).
+    const { rows } = await q('UPDATE campaigns SET valid_until = $2 WHERE id = $1 RETURNING *', [req.params.id, v[8]]);
+    return res.json(rows[0]);
+  }
+  try {
+    const { rows } = await q(`UPDATE campaigns SET name=$2, headline_ar=$3, headline_en=$4, details_ar=$5, details_en=$6, code=$7,
+      discount_type=$8, discount_value=$9, valid_until=$10, audience=$11, audience_days=$12 WHERE id=$1 RETURNING *`, [req.params.id, ...v]);
+    res.json(rows[0]);
+  } catch (e) {
+    if (e.code === '23505') throw httpError(400, 'That code is already used by another campaign');
+    throw e;
+  }
+}));
+
+app.delete('/api/owner/campaigns/:id', requireOwner, wrap(async (req, res) => {
+  const { rowCount } = await q(`DELETE FROM campaigns WHERE id = $1 AND status = 'draft'`, [req.params.id]);
+  if (!rowCount) throw httpError(400, 'Only drafts can be deleted');
+  res.json({ ok: true });
+}));
+
+app.post('/api/owner/campaigns/:id/send', requireOwner, wrap(async (req, res) => {
+  const settings = await getSettings();
+  const campaign = (await q(`UPDATE campaigns SET status = 'sending', sent_at = now() WHERE id = $1 AND status = 'draft' RETURNING *`, [req.params.id])).rows[0];
+  if (!campaign) throw httpError(400, 'This campaign was already sent');
+  const people = await audience(campaign.audience, campaign.audience_days, settings);
+  for (const c of people) {
+    await q('INSERT INTO campaign_recipients (campaign_id, customer_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [campaign.id, c.id]);
+  }
+  res.json({ ok: true, recipients: people.length });
+
+  // Send in the background, gently (a few per second), so a big list doesn't trip rate limits.
+  (async () => {
+    for (const customer of people) {
+      const status = await sendWhatsApp({ customer, msg: offerMessage({ customer, settings, campaign }), campaignId: campaign.id });
+      const ok = status !== 'failed';
+      await q(`UPDATE campaign_recipients SET status = $3, sent_at = now() WHERE campaign_id = $1 AND customer_id = $2`,
+        [campaign.id, customer.id, ok ? 'sent' : 'failed']);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await q(`UPDATE campaigns SET status = 'sent' WHERE id = $1`, [campaign.id]);
+  })().catch((e) => console.error('Campaign send failed', e));
 }));
 
 /* --------------------------------------------------------------- static */

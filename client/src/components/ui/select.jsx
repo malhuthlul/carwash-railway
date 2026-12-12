@@ -8,7 +8,7 @@ const SelectValue = (props) => <SelectPrimitive.Value data-slot="select-value" {
 function SelectTrigger({ className, children, ...props }) {
   return (
     <SelectPrimitive.Trigger
-      className={cn('flex h-9 w-fit items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 py-2 text-sm whitespace-nowrap shadow-[0_1px_2px_rgb(16_42_67/0.06)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25 data-[placeholder]:text-muted-foreground [&_svg]:size-4 [&_svg]:opacity-60', className)}
+      className={cn('flex h-9 w-fit items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 py-2 text-sm whitespace-nowrap shadow-[0_1px_2px_rgb(23_22_20/0.06)] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25 data-[placeholder]:text-muted-foreground [&_svg]:size-4 [&_svg]:opacity-60', className)}
       {...props}
     >
       {children}

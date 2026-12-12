@@ -8,37 +8,54 @@ const client = TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN ? twilio(TWILIO_ACCOUNT_S
 
 export const whatsappEnabled = () => Boolean(client && TWILIO_WHATSAPP_FROM);
 
+const WINDOW_MS = 24 * 3600 * 1000;
+export const inServiceWindow = (customer) =>
+  Boolean(customer?.last_inbound_at && Date.now() - new Date(customer.last_inbound_at).getTime() < WINDOW_MS);
+
+/** Twilio Content template SID for a message kind and language, e.g. TWILIO_TEMPLATE_STAMP_AR. */
+export function templateSid(key, lang) {
+  return process.env[`TWILIO_TEMPLATE_${key}_${lang.toUpperCase()}`] || process.env[`TWILIO_TEMPLATE_${key}`] || null;
+}
+
 /**
- * body: plain text, used inside the 24h customer service window (and in the Twilio sandbox).
- * template: { sid, variables } — an approved Twilio Content template, needed when the
- *           customer hasn't messaged in the last 24h. Used only if a sid is configured.
+ * Send one WhatsApp message.
+ * msg: { body, image: { path, url }, template: { key, variables }, lang } from messages.js
+ * Inside the 24h customer service window we send free text + image.
+ * Outside it, WhatsApp only allows approved templates, so we use the template if one is configured.
  */
-export async function sendWhatsApp({ phone, customerId = null, body, template }) {
+export async function sendWhatsApp({ customer, phone, msg, campaignId = null }) {
+  const to = phone || customer.phone;
   let status = 'simulated';
   let error = null;
+  const outside = !inServiceWindow(customer);
+  const sid = msg.template && outside ? templateSid(msg.template.key, msg.lang || 'ar') : null;
+  // How WhatsApp will bill it: free text inside the window is a "service" message;
+  // outside the window only a template can go out (offer = marketing, the rest = utility).
+  const category = outside && msg.template ? (msg.template.key === 'OFFER' ? 'marketing' : 'utility') : 'service';
 
   if (whatsappEnabled()) {
     try {
-      const msg = { from: TWILIO_WHATSAPP_FROM, to: `whatsapp:${phone}` };
-      if (template?.sid) {
-        msg.contentSid = template.sid;
-        msg.contentVariables = JSON.stringify(template.variables || {});
+      const m = { from: TWILIO_WHATSAPP_FROM, to: `whatsapp:${to}` };
+      if (sid) {
+        m.contentSid = sid;
+        m.contentVariables = JSON.stringify(msg.template.variables);
       } else {
-        msg.body = body;
+        m.body = msg.body;
+        if (msg.image?.url) m.mediaUrl = [msg.image.url];
       }
-      await client.messages.create(msg);
-      status = 'sent';
+      await client.messages.create(m);
+      status = sid ? 'sent (template)' : 'sent';
     } catch (e) {
       status = 'failed';
       error = e.message;
       console.error('WhatsApp send failed:', e.message);
     }
   } else {
-    console.log(`[whatsapp:simulated] -> ${phone}: ${body}`);
+    console.log(`[whatsapp:simulated] -> ${to}: ${msg.body.replace(/\n/g, ' | ')}`);
   }
 
-  await q('INSERT INTO messages (customer_id, direction, phone, body, status, error) VALUES ($1,$2,$3,$4,$5,$6)', [
-    customerId, 'out', phone, body, status, error,
+  await q('INSERT INTO messages (customer_id, direction, phone, body, status, error, media_path, campaign_id, category) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [
+    customer?.id || null, 'out', to, msg.body, status, error, msg.image?.path || null, campaignId, category,
   ]);
   return status;
 }

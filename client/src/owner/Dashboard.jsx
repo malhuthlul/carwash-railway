@@ -35,10 +35,10 @@ export default function Dashboard() {
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         {/* Hero: the money, and how it fell across the days */}
         <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-end justify-between gap-6 border-b bg-gradient-to-b from-accent/50 to-card px-6 pt-6 pb-5">
+          <div className="flex flex-wrap items-end justify-between gap-6 border-b bg-gradient-to-b from-brand-soft/60 to-card px-6 pt-6 pb-5">
             <div>
               <div className="text-sm text-muted-foreground">{t('Revenue')}</div>
-              {data ? <div className="num mt-1 text-4xl font-bold tracking-tight">{sar(tt.revenue)}</div> : <Skeleton className="mt-2 h-10 w-48" />}
+              {data ? <div className="num display mt-1 text-4xl font-bold">{sar(tt.revenue)}</div> : <Skeleton className="mt-2 h-10 w-48" />}
             </div>
             <div className="flex gap-8">
               <Metric icon={Car} label={t('Cars washed')} value={data ? tt.sales : null} />
@@ -58,12 +58,12 @@ export default function Dashboard() {
 
         {/* Loyalty column */}
         <div className="flex flex-col gap-6">
-          <Card className="bg-ink text-white border-ink">
+          <Card className="glow grain border-ink bg-ink text-white" style={{ '--glow-inset': '-40% -30% auto auto', '--glow-size': '80%' }}>
             <CardContent className="py-5">
               <div className="flex items-center gap-2 text-sm text-white/70"><Users className="size-4" />{t('Sales with a loyalty member attached')}</div>
-              <div className="num mt-2 text-4xl font-bold">{data ? `${memberShare}%` : '—'}</div>
+              <div className="num display mt-2 text-4xl font-bold">{data ? `${memberShare}%` : '—'}</div>
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10 shadow-[inset_0_1px_2px_rgb(0_0_0/0.3)]">
-                <div className="h-full rounded-full bg-gradient-to-r from-[#25D366] to-[#5fe38f] transition-all" style={{ width: `${memberShare}%` }} />
+                <div className="h-full rounded-full bg-gradient-to-r from-[#c4501c] to-[#f08a55] transition-all" style={{ width: `${memberShare}%` }} />
               </div>
               <p className="mt-3 text-xs leading-relaxed text-white/60">{t('Higher is better: every member sale is a WhatsApp contact you own.')}</p>
             </CardContent>
@@ -73,10 +73,10 @@ export default function Dashboard() {
               <Small label={t('New members')} value={tt.new_customers} loading={!data} />
               <Small label={t('Total members')} value={tt.members} loading={!data} />
               <div className="col-span-2 flex items-center gap-3 rounded-xl bg-wax-soft p-3 ring-1 ring-wax/30">
-                <Gift className="size-5 text-[#b8761a]" />
+                <Gift className="size-5 text-[#c4501c]" />
                 <div>
-                  <div className="text-xs text-[#8a540a]">{t('Rewards redeemed')}</div>
-                  <div className="num font-semibold text-[#7a4a08]">{data ? <>{tt.redeemed} <span className="font-normal opacity-70">{t('/ {n} issued', { n: tt.issued })}</span></> : '—'}</div>
+                  <div className="text-xs text-[#9a3d15]">{t('Rewards redeemed')}</div>
+                  <div className="num font-semibold text-[#9a3d15]">{data ? <>{tt.redeemed} <span className="font-normal opacity-70">{t('/ {n} issued', { n: tt.issued })}</span></> : '—'}</div>
                 </div>
               </div>
             </CardContent>
@@ -109,7 +109,7 @@ function Metric({ icon: Icon, label, value }) {
   return (
     <div>
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><Icon className="size-3.5" />{label}</div>
-      {value === null ? <Skeleton className="mt-1.5 h-6 w-16" /> : <div className="num mt-0.5 text-xl font-semibold">{value}</div>}
+      {value === null ? <Skeleton className="mt-1.5 h-6 w-16" /> : <div className="num display mt-0.5 text-xl font-bold">{value}</div>}
     </div>
   );
 }
@@ -118,7 +118,7 @@ function Small({ label, value, loading }) {
   return (
     <div>
       <div className="text-xs text-muted-foreground">{label}</div>
-      {loading ? <Skeleton className="mt-1 h-7 w-10" /> : <div className="num text-2xl font-semibold">{value}</div>}
+      {loading ? <Skeleton className="mt-1 h-7 w-10" /> : <div className="num display text-2xl font-bold">{value}</div>}
     </div>
   );
 }

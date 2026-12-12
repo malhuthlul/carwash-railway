@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Search, Gift, History, LayoutDashboard, LogOut, X, Minus, Plus, UserPlus, Users, CheckCircle2, MessageCircle, Trash2,
+  Search, Gift, History, LayoutDashboard, LogOut, X, Minus, Plus, UserPlus, Users, CheckCircle2, MessageCircle, Trash2, Tag,
 } from 'lucide-react';
 import dayjs from 'dayjs';
 import { toast } from 'sonner';
@@ -17,7 +17,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 import LangSwitch from '@/components/LangSwitch.jsx';
 import Brand from '@/components/Brand.jsx';
 import { cn } from '@/lib/utils';
@@ -44,6 +43,7 @@ export default function Cashier() {
   const [plate, setPlate] = useState('');
   const [consent, setConsent] = useState(true);
   const [reward, setReward] = useState(null);
+  const [offer, setOffer] = useState(null);
   const [payment, setPayment] = useState('cash');
   const [checkinId, setCheckinId] = useState(null);
   const [checkins, setCheckins] = useState([]);
@@ -70,7 +70,9 @@ export default function Cashier() {
   }, [loadCheckins]);
 
   const subtotal = useMemo(() => cart.reduce((s, l) => s + l.service.price * l.qty, 0), [cart]);
-  const discount = reward ? Math.min(settings.reward_value, subtotal) : 0;
+  const discount = reward ? Math.min(settings.reward_value, subtotal)
+    : offer ? Math.min(subtotal, offer.discount_type === 'percent' ? Math.round(subtotal * offer.discount_value) / 100 : offer.discount_value)
+    : 0;
   const total = subtotal - discount;
   const needWorkers = workers.length > 0 && picked.length === 0;
   const qtyOf = (id) => cart.find((l) => l.service.id === id)?.qty || 0;
@@ -95,19 +97,28 @@ export default function Cashier() {
   const pickCheckin = (k) => { setCheckinId(k.id); setPhone(k.phone); doLookup(k.phone); };
   const dismissCheckin = async (id) => { await api(`/api/checkins/${id}/dismiss`, { method: 'POST' }); loadCheckins(); };
 
-  const applyCode = async (code) => {
+  const applyCode = async (raw) => {
+    const code = raw.trim().toUpperCase();
     try {
-      const r = await api(`/api/rewards/${encodeURIComponent(code)}`);
-      if (r.status !== 'open') return toast.error(t('This code was already used'));
-      setReward(r);
-      if (!lookup?.customer) { setPhone(r.phone); doLookup(r.phone); }
+      if (/^\d{6}$/.test(code)) {
+        // 6 digits = a loyalty reward
+        const r = await api(`/api/rewards/${encodeURIComponent(code)}`);
+        if (r.status !== 'open') return toast.error(t('This code was already used'));
+        setReward(r); setOffer(null);
+        if (!lookup?.customer) { setPhone(r.phone); doLookup(r.phone); }
+        toast.success(t('Reward applied'));
+      } else {
+        // Anything else = a campaign offer code
+        const o = await api(`/api/offers/${encodeURIComponent(code)}`);
+        setOffer(o); setReward(null);
+        toast.success(t('Offer applied'));
+      }
       setCodeOpen(false);
-      toast.success(t('Reward applied'));
     } catch (e) { toast.error(e.message); }
   };
 
   const reset = () => {
-    setCart([]); setPhone(''); setLookup(null); setName(''); setPlate(''); setReward(null);
+    setCart([]); setPhone(''); setLookup(null); setName(''); setPlate(''); setReward(null); setOffer(null);
     setPayment('cash'); setCheckinId(null); setConsent(true); idemKey.current = newKey();
   };
 
@@ -120,7 +131,7 @@ export default function Cashier() {
         body: {
           items: cart.map((l) => ({ service_id: l.service.id, qty: l.qty })),
           phone: phone || undefined, name: name || undefined, plate: plate || undefined,
-          payment_method: payment, reward_code: reward?.code, checkin_id: checkinId,
+          payment_method: payment, reward_code: reward?.code, offer_code: offer?.code, checkin_id: checkinId,
           consent, idempotency_key: idemKey.current, workers: picked,
         },
       });
@@ -142,7 +153,7 @@ export default function Cashier() {
       {/* ------------------------------------------------ work area */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card/80 px-5 backdrop-blur">
-          <Brand name={settings.business_name} />
+          <Brand className="h-5 text-ink" />
           <span className="hidden h-5 w-px bg-border sm:block" />
           <span className="hidden text-sm text-muted-foreground sm:block">{me.name}</span>
           {!me.whatsapp && (
@@ -202,15 +213,15 @@ export default function Cashier() {
                   className={cn(
                     'group relative flex h-36 flex-col justify-between rounded-2xl border bg-card p-4 text-start shadow-raised outline-none transition-all select-none',
                     'hover:-translate-y-0.5 hover:shadow-lifted active:translate-y-0 active:shadow-raised focus-visible:ring-[3px] focus-visible:ring-ring/40',
-                    q > 0 && 'border-primary/60 bg-gradient-to-b from-accent/70 to-card ring-1 ring-primary/30'
+                    q > 0 && 'border-brand/60 bg-gradient-to-b from-brand-soft to-card ring-1 ring-brand/30'
                   )}>
                   <span>
                     <span className="block text-[17px] leading-snug font-semibold">{svcName(s)}</span>
                     {alt && <span className="mt-0.5 block text-sm text-muted-foreground">{alt}</span>}
                   </span>
-                  <span className="num text-xl font-semibold text-primary">{sar(s.price)}</span>
+                  <span className="num display text-lg font-bold text-brand-ink">{sar(s.price)}</span>
                   {q > 0 && (
-                    <span className="absolute -top-2.5 -end-2.5 grid size-8 place-items-center rounded-full bg-primary text-sm font-bold text-white shadow-[0_0_0_3px_var(--background),0_4px_10px_rgb(11_122_143/0.4)]">{q}</span>
+                    <span className="absolute -top-2.5 -end-2.5 grid size-8 place-items-center rounded-full bg-primary text-sm font-bold text-white shadow-[0_0_0_3px_var(--background),0_4px_10px_rgb(196_80_28/0.4)]">{q}</span>
                   )}
                 </button>
               );
@@ -219,7 +230,7 @@ export default function Cashier() {
 
           <section className={cn('rounded-2xl border bg-card p-4 shadow-raised transition-colors', needWorkers && cart.length && 'border-wax ring-2 ring-wax/25')}>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="flex items-center gap-2 font-semibold"><Users className="size-4 text-muted-foreground" />{t('Who washed it?')}</h2>
+              <h2 className="display flex items-center gap-2 font-bold"><Users className="size-4 text-muted-foreground" />{t('Who washed it?')}</h2>
               <span className="text-xs text-muted-foreground">{t('Stays selected for the next car.')}</span>
             </div>
             {workers.length === 0 ? (
@@ -232,10 +243,10 @@ export default function Cashier() {
                     <button key={w.id} onClick={() => toggleWorker(w.id)} aria-pressed={on}
                       className={cn(
                         'flex h-12 min-w-28 items-center justify-center gap-2 rounded-full border px-5 font-medium transition-all outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40',
-                        on ? 'border-transparent bg-ink text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_4px_10px_-2px_rgb(16_42_67/0.4)]'
-                          : 'bg-card text-foreground shadow-[0_1px_0_#fff_inset,0_1px_2px_rgb(16_42_67/0.08)] hover:bg-muted'
+                        on ? 'border-transparent bg-ink text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_4px_10px_-2px_rgb(23_22_20/0.4)]'
+                          : 'bg-card text-foreground shadow-[0_1px_0_#fff_inset,0_1px_2px_rgb(23_22_20/0.08)] hover:bg-muted'
                       )}>
-                      {on && <CheckCircle2 className="size-4 text-[#5fd0e3]" />}{w.name}
+                      {on && <CheckCircle2 className="size-4 text-[#f08a55]" />}{w.name}
                     </button>
                   );
                 })}
@@ -246,8 +257,10 @@ export default function Cashier() {
       </div>
 
       {/* ------------------------------------------------ the counter: ink surface holding the receipt slip */}
-      <aside className="flex w-full shrink-0 flex-col bg-ink p-4 text-white lg:w-[420px] lg:border-s lg:border-black/20">
-        <div className="flex min-h-0 flex-1 flex-col">
+      <aside className="grain relative flex w-full shrink-0 flex-col overflow-hidden bg-ink p-4 text-white lg:w-[420px]">
+        {/* Glow rising behind the charge button */}
+        <div className="pointer-events-none absolute -bottom-40 left-1/2 h-96 w-[140%] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(226_89_25/0.55),rgb(110_54_25/0.25)_55%,transparent_75%)] blur-2xl" />
+        <div className="relative flex min-h-0 flex-1 flex-col">
           <div className="receipt-edge flex min-h-0 flex-col bg-card text-foreground shadow-[0_2px_0_rgb(0_0_0/0.05),0_24px_40px_-12px_rgb(0_0_0/0.55)] rounded-t-2xl">
             <div className="space-y-3 border-b border-dashed border-border p-4">
               <div className="relative">
@@ -267,8 +280,8 @@ export default function Cashier() {
                   </div>
                   <StampRow stamps={customer.stamps} need={need} />
                   {lookup.rewards.length > 0 && !reward && (
-                    <button onClick={() => setReward({ ...lookup.rewards[0] })}
-                      className="mt-3 flex w-full items-center gap-2 rounded-lg bg-wax-soft px-3 py-2 text-start text-sm font-medium text-[#8a540a] ring-1 ring-wax/40 transition hover:bg-[#fbe8c6]">
+                    <button onClick={() => { setReward({ ...lookup.rewards[0] }); setOffer(null); }}
+                      className="mt-3 flex w-full items-center gap-2 rounded-lg bg-wax-soft px-3 py-2 text-start text-sm font-medium text-[#9a3d15] ring-1 ring-wax/40 transition hover:bg-[#f9dccd]">
                       <Gift className="size-4" />{t('Use reward: {r}', { r: settings.reward_name })}
                     </button>
                   )}
@@ -310,8 +323,16 @@ export default function Cashier() {
 
             <div className="space-y-1.5 border-t border-dashed px-4 pt-3 pb-5">
               <Row label={t('Subtotal')} value={sar(subtotal)} />
+              {offer && (
+                <div className="flex items-center justify-between text-sm text-brand-ink">
+                  <span className="flex items-center gap-1.5"><Tag className="size-3.5" /><span className="font-mono font-semibold">{offer.code}</span>
+                    <span className="text-xs opacity-80">{offer.discount_type === 'percent' ? `${offer.discount_value}%` : sar(offer.discount_value)}</span>
+                    <button className="text-xs underline opacity-70 hover:opacity-100" onClick={() => setOffer(null)}>{t('remove')}</button></span>
+                  <span className="num">−{sar(discount)}</span>
+                </div>
+              )}
               {reward && (
-                <div className="flex items-center justify-between text-sm text-[#8a540a]">
+                <div className="flex items-center justify-between text-sm text-[#9a3d15]">
                   <span className="flex items-center gap-1.5"><Gift className="size-3.5" />{settings.reward_name}
                     <button className="text-xs underline opacity-70 hover:opacity-100" onClick={() => setReward(null)}>{t('remove')}</button></span>
                   <span className="num">−{sar(discount)}</span>
@@ -319,24 +340,24 @@ export default function Cashier() {
               )}
               <div className="flex items-end justify-between pt-1">
                 <span className="text-sm font-medium text-muted-foreground">{t('Total')}</span>
-                <span className="num text-[34px] leading-none font-bold tracking-tight">{sar(total)}</span>
+                <span className="num display text-[30px] leading-none font-bold">{sar(total)}</span>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="mt-4 space-y-3">
+        <div className="relative mt-4 space-y-3">
           {(total > 0 || !cart.length) && (
             <Segmented tone="dark" size="lg" className="flex w-full" value={payment} onChange={setPayment}
               options={[{ label: t('Cash'), value: 'cash' }, { label: t('Card'), value: 'card' }]} />
           )}
           <button disabled={!cart.length || busy} onClick={charge}
-            className="flex h-16 w-full items-center justify-center rounded-2xl bg-gradient-to-b from-[#14a3bd] to-[#0b7a8f] text-lg font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_2px_0_#075866,0_12px_24px_-8px_rgb(14_143_168/0.7)] transition-all outline-none hover:brightness-110 active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_0_0_#075866] focus-visible:ring-[3px] focus-visible:ring-white/50 disabled:from-white/10 disabled:to-white/10 disabled:text-white/40 disabled:shadow-none">
+            className="flex h-16 w-full items-center justify-center rounded-2xl bg-gradient-to-b from-[#e5692f] to-[#c4501c] text-lg font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_2px_0_#8f3a12,0_12px_24px_-8px_rgb(220_95_38/0.7)] transition-all outline-none hover:brightness-110 active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_0_0_#8f3a12] focus-visible:ring-[3px] focus-visible:ring-white/50 disabled:from-white/10 disabled:to-white/10 disabled:text-white/40 disabled:shadow-none">
             {cart.length && total === 0 ? t('Complete free wash') : t('Charge {amount}', { amount: sar(total) })}
           </button>
           {needWorkers && cart.length > 0 && <p className="text-center text-sm text-wax">{t('Choose who washed the car')}</p>}
           <div className="flex justify-between text-sm">
-            <button className="flex items-center gap-1.5 text-white/70 hover:text-white" onClick={() => setCodeOpen(true)}><Gift className="size-4" />{t('Enter reward code')}</button>
+            <button className="flex items-center gap-1.5 text-white/70 hover:text-white" onClick={() => setCodeOpen(true)}><Gift className="size-4" />{t('Reward or offer code')}</button>
             <button className="text-white/50 hover:text-white disabled:opacity-30" onClick={reset} disabled={!cart.length && !phone}>{t('Clear')}</button>
           </div>
         </div>
@@ -352,7 +373,7 @@ export default function Cashier() {
                 <CheckCircle2 className="size-9 text-success" />
               </div>
               <DialogHeader className="items-center text-center">
-                <DialogTitle className="num text-2xl">{sar(done.sale.total)}</DialogTitle>
+                <DialogTitle className="num display text-2xl">{sar(done.sale.total)}</DialogTitle>
                 <DialogDescription>#{done.sale.id}</DialogDescription>
               </DialogHeader>
               <DoneText done={done} need={need} whatsapp={me.whatsapp} />
@@ -377,10 +398,10 @@ function StampRow({ stamps, need }) {
       {Array.from({ length: need }).map((_, i) => (
         <span key={i} className={cn(
           'grid size-7 place-items-center rounded-full text-xs font-semibold',
-          i < stamps ? 'bg-primary text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_3px_rgb(11_122_143/0.5)]' : 'bg-card text-muted-foreground/60 ring-1 ring-border'
+          i < stamps ? 'bg-primary text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_3px_rgb(196_80_28/0.5)]' : 'bg-card text-muted-foreground/60 ring-1 ring-border'
         )}>{i < stamps ? '✓' : i + 1}</span>
       ))}
-      <span className="grid size-7 place-items-center rounded-full bg-wax-soft ring-1 ring-wax/50"><Gift className="size-3.5 text-[#b8761a]" /></span>
+      <span className="grid size-7 place-items-center rounded-full bg-wax-soft ring-1 ring-wax/50"><Gift className="size-3.5 text-[#c4501c]" /></span>
     </div>
   );
 }
@@ -391,13 +412,13 @@ function DoneText({ done, need, whatsapp }) {
   if (done.newReward) {
     return (
       <div className="rounded-xl bg-wax-soft p-4 ring-1 ring-wax/40">
-        <Gift className="mx-auto mb-1 size-6 text-[#b8761a]" />
-        <p className="text-sm text-[#7a4a08]">
+        <Gift className="mx-auto mb-1 size-6 text-[#c4501c]" />
+        <p className="text-sm text-[#9a3d15]">
           {done.whatsappSent && whatsapp
             ? t('Card complete. Reward code {code} was sent on WhatsApp.', { code: done.newReward.code })
             : t('Card complete. Reward code {code}. Tell the customer.', { code: done.newReward.code })}
         </p>
-        <p className="num mt-2 text-2xl font-bold tracking-[0.2em] text-[#7a4a08]" dir="ltr">{done.newReward.code}</p>
+        <p className="num mt-2 text-2xl font-bold tracking-[0.2em] text-[#9a3d15]" dir="ltr">{done.newReward.code}</p>
       </div>
     );
   }
@@ -419,14 +440,16 @@ function RewardCodeDialog({ open, onOpenChange, onApply }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
-        <DialogHeader><DialogTitle>{t('Enter reward code')}</DialogTitle></DialogHeader>
-        <div className="flex justify-center py-3" dir="ltr">
-          <InputOTP maxLength={6} value={code} onChange={(v) => setCode(v.replace(/\D/g, ''))} autoFocus
-            onComplete={(v) => onApply(v)}>
-            <InputOTPGroup>{[0, 1, 2, 3, 4, 5].map((i) => <InputOTPSlot key={i} index={i} />)}</InputOTPGroup>
-          </InputOTP>
-        </div>
-        <DialogFooter><Button disabled={code.length < 6} onClick={() => onApply(code)} className="w-full sm:w-auto">{t('Apply')}</Button></DialogFooter>
+        <DialogHeader>
+          <DialogTitle>{t('Reward or offer code')}</DialogTitle>
+          <DialogDescription>{t('6-digit reward codes, or an offer code like GLOW20.')}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={(e) => { e.preventDefault(); if (code.length >= 3) onApply(code); }} className="space-y-4">
+          <Input autoFocus dir="ltr" value={code} maxLength={16}
+            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+            className="display h-14 text-center font-mono text-2xl font-bold tracking-[0.3em]" placeholder="482915" />
+          <Button type="submit" size="lg" className="w-full" disabled={code.length < 3}>{t('Apply')}</Button>
+        </form>
       </DialogContent>
     </Dialog>
   );

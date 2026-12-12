@@ -15,7 +15,7 @@ function Segmented({ value, onChange, options, className, size = 'default', tone
           key={o.value}
           value={o.value}
           className={cn(
-            'flex-1 rounded-md font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+            'flex-1 whitespace-nowrap rounded-md font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
             size === 'lg' ? 'h-11 px-5 text-base' : 'h-7 px-3 text-xs',
             tone === 'dark'
               ? 'text-white/60 data-[state=on]:bg-white data-[state=on]:text-ink data-[state=on]:shadow-raised'

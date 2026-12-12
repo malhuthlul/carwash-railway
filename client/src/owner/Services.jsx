@@ -45,7 +45,7 @@ export default function Services() {
                 <div className="text-[17px] font-semibold">{s.name}</div>
                 {s.name_ar && <div className="text-sm text-muted-foreground" dir="rtl">{s.name_ar}</div>}
               </div>
-              <span className="num text-xl font-semibold text-primary">{sar(s.price)}</span>
+              <span className="num display text-lg font-bold text-brand-ink">{sar(s.price)}</span>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-dashed pt-3 text-xs">
               <Badge variant="info">{t('Commission')}: {sar(s.commission)}</Badge>

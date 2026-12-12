@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 INSERT INTO settings (key, value) VALUES
-  ('business_name', 'My Car Wash'),
+  ('business_name', 'Glow Area'),
   ('stamps_required', '6'),
   ('reward_name', 'Free exterior wash'),
   ('reward_value', '30'),
@@ -123,3 +123,59 @@ INSERT INTO settings (key, value) VALUES ('commission_split', 'split') ON CONFLI
 ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS commission NUMERIC(10,2);
 UPDATE sale_items i SET commission = coalesce(sv.commission, 0)
 FROM services sv WHERE sv.id = i.service_id AND i.commission IS NULL;
+
+-- v4: customer language, images in the log, offer campaigns
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'ar';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_path TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS campaign_id INT;
+
+CREATE TABLE IF NOT EXISTS campaigns (
+  id             SERIAL PRIMARY KEY,
+  name           TEXT NOT NULL,
+  headline_ar    TEXT,
+  headline_en    TEXT,
+  details_ar     TEXT,
+  details_en     TEXT,
+  code           TEXT NOT NULL UNIQUE,          -- what the customer shows at the till, e.g. GLOW20
+  discount_type  TEXT NOT NULL CHECK (discount_type IN ('percent', 'amount')),
+  discount_value NUMERIC(10,2) NOT NULL CHECK (discount_value > 0),
+  valid_until    DATE,
+  audience       TEXT NOT NULL DEFAULT 'all',   -- all | lapsed | near_reward
+  audience_days  INT NOT NULL DEFAULT 30,
+  status         TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sending', 'sent')),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at        TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS campaign_recipients (
+  campaign_id INT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  customer_id INT NOT NULL REFERENCES customers(id),
+  status      TEXT NOT NULL DEFAULT 'queued',   -- queued | sent | failed | skipped
+  error       TEXT,
+  sent_at     TIMESTAMPTZ,
+  PRIMARY KEY (campaign_id, customer_id)
+);
+
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS campaign_id INT REFERENCES campaigns(id);
+CREATE INDEX IF NOT EXISTS sales_campaign_idx ON sales (campaign_id);
+
+INSERT INTO settings (key, value) VALUES
+  ('business_name_ar', 'جلو إيريا'),
+  ('reward_name_ar', 'غسيل خارجي مجاني'),
+  ('campaign_cooldown_days', '7')
+ON CONFLICT (key) DO NOTHING;
+
+-- v5: WhatsApp cost tracking. category: service (free text in 24h window) | utility | marketing (templates) | inbound
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS category TEXT;
+UPDATE messages SET category = CASE WHEN direction = 'in' THEN 'inbound' ELSE 'service' END WHERE category IS NULL;
+CREATE INDEX IF NOT EXISTS messages_created_idx ON messages (created_at);
+
+-- Rates in USD per delivered message, Saudi numbers, Meta rate card from 1 Oct 2026 + Twilio fee. Editable in the app.
+INSERT INTO settings (key, value) VALUES
+  ('wa_rate_marketing', '0.0576'),
+  ('wa_rate_utility', '0.0107'),
+  ('wa_rate_service', '0.0107'),
+  ('wa_service_free', '1000'),
+  ('wa_twilio_fee', '0.005'),
+  ('usd_to_sar', '3.75')
+ON CONFLICT (key) DO NOTHING;

@@ -12,6 +12,8 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ss
 
 // NUMERIC comes back as string by default; money values here are small, so parse to float.
 pg.types.setTypeParser(1700, (v) => (v === null ? null : parseFloat(v)));
+// DATE columns stay as 'YYYY-MM-DD' strings (no time zone shifting).
+pg.types.setTypeParser(1082, (v) => v);
 
 export const q = (text, params) => pool.query(text, params);
 
@@ -52,6 +54,8 @@ export async function migrate() {
   }
 }
 
+const num = (v, d) => (v === undefined || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
+
 export async function getSettings(client = pool) {
   const { rows } = await client.query('SELECT key, value FROM settings');
   const s = Object.fromEntries(rows.map((r) => [r.key, r.value]));
@@ -63,5 +67,16 @@ export async function getSettings(client = pool) {
     vat_rate: parseFloat(s.vat_rate) || 0,
     prices_include_vat: s.prices_include_vat === 'true',
     commission_split: s.commission_split === 'full' ? 'full' : 'split',
+    business_name_ar: s.business_name_ar || 'جلو إيريا',
+    reward_name_ar: s.reward_name_ar || '',
+    campaign_cooldown_days: parseInt(s.campaign_cooldown_days, 10) || 0,
+    wa_rates: {
+      marketing: num(s.wa_rate_marketing, 0.0576),
+      utility: num(s.wa_rate_utility, 0.0107),
+      service: num(s.wa_rate_service, 0.0107),
+      service_free: num(s.wa_service_free, 1000),
+      twilio: num(s.wa_twilio_fee, 0.005),
+      usd_to_sar: num(s.usd_to_sar, 3.75),
+    },
   };
 }

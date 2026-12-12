@@ -52,7 +52,7 @@ export default function Staff() {
                 <button key={s.id} onClick={() => setEditing({ ...s, pin: '' })}
                   className={cn('flex items-center gap-3 rounded-2xl border bg-card p-4 text-start shadow-raised transition-all hover:-translate-y-0.5 hover:shadow-lifted outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40', !s.active && 'opacity-55')}>
                   <span className={cn('grid size-11 place-items-center rounded-xl text-sm font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]',
-                    role === 'owner' ? 'bg-gradient-to-b from-[#f0b552] to-[#d48a1f]' : role === 'cashier' ? 'bg-gradient-to-b from-[#16a3bd] to-[#0b7a8f]' : 'bg-gradient-to-b from-[#2b4c6f] to-ink')}>
+                    role === 'owner' ? 'bg-gradient-to-b from-[#3a3632] to-[#171614]' : role === 'cashier' ? 'bg-gradient-to-b from-[#e5692f] to-[#c4501c]' : 'bg-gradient-to-b from-[#8a8480] to-[#5e5955]')}>
                     {s.name.slice(0, 2).toUpperCase()}
                   </span>
                   <span className="min-w-0 flex-1">
