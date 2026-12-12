@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { Spin } from 'antd';
+import { Loader2 } from 'lucide-react';
 import { api } from './api';
 import Login from './pages/Login.jsx';
 import Cashier from './pages/Cashier.jsx';
@@ -21,7 +21,7 @@ export default function App() {
   };
 
   if (me === undefined) {
-    return <div style={{ display: 'grid', placeItems: 'center', height: '100vh' }}><Spin size="large" /></div>;
+    return <div className="grid h-screen place-items-center"><Loader2 className="size-6 animate-spin text-primary" /></div>;
   }
   if (!me) return <Login onSignedIn={refresh} />;
 

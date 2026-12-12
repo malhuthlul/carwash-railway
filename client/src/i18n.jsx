@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { ConfigProvider, App as AntApp } from 'antd';
-import arEG from 'antd/locale/ar_EG';
-import enUS from 'antd/locale/en_US';
+import { Direction } from 'radix-ui';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { Toaster } from '@/components/ui/sonner';
 import dayjs from 'dayjs';
 import arLocale from 'dayjs/locale/ar';
 
@@ -118,6 +118,8 @@ const AR = {
   'Unknown worker': 'عامل غير معروف', 'PIN must be 4–8 digits': 'الرمز السري يجب أن يكون من 4 إلى 8 أرقام',
   "You can't deactivate or demote yourself": 'لا يمكنك تعطيل حسابك أو تغيير دورك', 'Set a PIN so they can sign in': 'حدد رمزاً سرياً ليتمكن من الدخول',
   'Already voided': 'ملغاة مسبقاً',
+  Cancel: 'إلغاء الأمر', 'Void sale': 'إلغاء العملية', Custom: 'مخصص', 'Copy link': 'نسخ الرابط', 'Link copied': 'تم نسخ الرابط',
+  'Name and price are required': 'الاسم والسعر مطلوبان',
 };
 
 let current = 'en';
@@ -140,7 +142,7 @@ function initialLang() {
   return navigator.language?.startsWith('ar') ? 'ar' : 'en';
 }
 
-export function LangProvider({ theme, children }) {
+export function LangProvider({ children }) {
   const [lang, setLangState] = useState(() => (current = initialLang()));
 
   const setLang = useCallback((l) => {
@@ -156,14 +158,19 @@ export function LangProvider({ theme, children }) {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
   current = lang;
+  dayjs.locale(lang === 'ar' ? 'ar-latn' : 'en');
 
   const t = useCallback((k, v) => translate(k, v), [lang]); // eslint-disable-line
+  const dir = lang === 'ar' ? 'rtl' : 'ltr';
 
   return (
-    <Ctx.Provider value={{ lang, setLang, t }}>
-      <ConfigProvider theme={theme} direction={lang === 'ar' ? 'rtl' : 'ltr'} locale={lang === 'ar' ? arEG : enUS}>
-        <AntApp>{children}</AntApp>
-      </ConfigProvider>
+    <Ctx.Provider value={{ lang, setLang, t, dir }}>
+      <Direction.Provider dir={dir}>
+        <TooltipProvider>
+          {children}
+          <Toaster position="top-center" richColors closeButton dir={dir} />
+        </TooltipProvider>
+      </Direction.Provider>
     </Ctx.Provider>
   );
 }

@@ -1,5 +1,116 @@
-[dir='rtl'] .flip-rtl { transform: scaleX(-1); }
-.ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
-/* Phone numbers and codes stay left-to-right inside Arabic screens */
-.ltr-input input { direction: ltr; text-align: end; }
-[dir='rtl'] .ltr-input input { text-align: right; }
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-sans-arabic/400.css";
+@import "@fontsource/ibm-plex-sans-arabic/500.css";
+@import "@fontsource/ibm-plex-sans-arabic/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/700.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Car wash palette
+  ink      #102A43  asphalt: sidebar, till counter
+  foam     #F3F6F9  page
+  rinse    #0B7A8F  actions (white text passes AA)
+  rinse-2  #0E8FA8  chart marks (validated)
+  mist     #D9E2EC  borders
+  wax      #E8A33D  rewards only
+*/
+:root {
+  --radius: 0.75rem;
+  --background: #f3f6f9;
+  --foreground: #102a43;
+  --card: #ffffff;
+  --card-foreground: #102a43;
+  --popover: #ffffff;
+  --popover-foreground: #102a43;
+  --primary: #0b7a8f;
+  --primary-foreground: #ffffff;
+  --secondary: #e8eef4;
+  --secondary-foreground: #243b53;
+  --muted: #eef2f6;
+  --muted-foreground: #627d98;
+  --accent: #e3f4f7;
+  --accent-foreground: #0b5f70;
+  --destructive: #c4372f;
+  --border: #d9e2ec;
+  --input: #cbd6e2;
+  --ring: #0e8fa8;
+  --ink: #102a43;
+  --ink-2: #1b3a5a;
+  --wax: #e8a33d;
+  --wax-soft: #fdf3e2;
+  --chart-1: #0e8fa8;
+  --success: #1f8a5b;
+  --success-soft: #e6f5ee;
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-wax: var(--wax);
+  --color-wax-soft: var(--wax-soft);
+  --color-chart-1: var(--chart-1);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+
+  /* Depth: shadows tinted with the ink colour, layered (contact + ambient) */
+  --shadow-raised: 0 1px 1px rgb(16 42 67 / 0.06), 0 2px 4px -1px rgb(16 42 67 / 0.06), 0 8px 20px -8px rgb(16 42 67 / 0.14);
+  --shadow-lifted: 0 1px 2px rgb(16 42 67 / 0.08), 0 6px 12px -4px rgb(16 42 67 / 0.12), 0 22px 40px -16px rgb(16 42 67 / 0.28);
+  --shadow-well: inset 0 1px 2px rgb(16 42 67 / 0.08);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { -webkit-tap-highlight-color: transparent; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "tnum" 1;
+  }
+  [dir="rtl"] body { font-family: "IBM Plex Sans Arabic", "IBM Plex Sans", system-ui, sans-serif; }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+}
+
+@layer utilities {
+  .num { font-variant-numeric: tabular-nums; }
+  .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+  .flip-rtl:where([dir="rtl"] *) { transform: scaleX(-1); }
+  /* Torn bottom edge of the receipt slip */
+  .receipt-edge {
+    --tooth: 10px;
+    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth) 100%;
+    padding-bottom: calc(var(--tooth) / 2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

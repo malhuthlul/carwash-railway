@@ -7,7 +7,7 @@ One Node.js app:
 - **English / Arabic**: every screen has an EN / عربي switch. Arabic switches the whole interface to right-to-left. The choice is remembered per device.
 - **WhatsApp loyalty via Twilio**: customers scan a QR code at the counter and send "Check in". They appear on the cashier screen, get a stamp per wash, and receive a reward code when the card is full. Texting "balance" or "رصيد" returns their stamps.
 
-Stack: Express + Postgres + React (Vite) + Ant Design. Deploys to Railway as a single service.
+Stack: Express + Postgres + React (Vite) + Tailwind CSS v4 + shadcn/ui (Radix). Deploys to Railway as a single service.
 
 ## Deploy to Railway
 
@@ -87,6 +87,8 @@ server/
   loyalty.js    stamps and reward codes
   whatsapp.js   the only file that talks to Twilio (swap for Meta Cloud API here)
 client/src/
+  index.css           design tokens (colours, shadows, fonts)
+  components/ui/      shadcn/ui components (add more with `npx shadcn add <name>` from client/)
   i18n.jsx            Arabic translations + RTL switch
   pages/Cashier.jsx   till screen
   pages/Login.jsx     staff picker + PIN pad
